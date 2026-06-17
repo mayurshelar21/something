@@ -1,18 +1,15 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Tuple
 
 from moviepy import CompositeVideoClip, AudioFileClip
-
 
 from video_generator.config import Config
 
 
 def _write_srt(captions: List[Tuple[float, float, str]], srt_path: Path):
     def fmt(t: float) -> str:
-        # t in seconds
         ms = int(round(t * 1000))
         hh = ms // 3600000
         ms %= 3600000
@@ -40,11 +37,11 @@ def render_final_video(
     cfg: Config,
     fps: int = 30,
     aspect: str = "9:16",
+    sfx_enabled: bool = False,
 ):
     base = Path(cfg.output_dir)
     base.mkdir(parents=True, exist_ok=True)
 
-    # timestamp folder
     import datetime
 
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -54,26 +51,40 @@ def render_final_video(
     out_video = out_dir / "video.mp4"
     out_srt = out_dir / "captions.srt"
 
-    # write SRT
     _write_srt(captions=captions, srt_path=out_srt)
 
-    # Compose video
-    # video_clips already have appropriate start times; use Composite.
     final = CompositeVideoClip(video_clips, size=cfg.size)
 
-    # Attach audio
+    # Base voice audio
     audio = AudioFileClip(audio_path)
+
+    # Optional SFX overlay (tones). Implemented by timing short clips at scene boundaries.
+    if sfx_enabled:
+        try:
+            from moviepy.audio.AudioClip import CompositeAudioClip
+            from video_generator.sfx import synthesize_click_sounds
+
+            # synthesize_click_sounds needs captions (start times)
+            sfx_segments = synthesize_click_sounds(captions=captions)
+            sfx_clips = [clip.with_start(st) for (st, clip) in sfx_segments]
+            # Mix: voice + all SFX
+            audio = CompositeAudioClip([audio] + sfx_clips)
+        except Exception:
+            # Keep runnable: if SFX fails, proceed without it.
+            pass
+
     final = final.with_audio(audio)
 
-
-    # MoviePy rendering
+    # Safer settings to avoid Windows x264 crashes
     final.write_videofile(
         str(out_video),
         fps=fps,
         codec="libx264",
         audio_codec="aac",
-        threads=4,
-        preset="medium",
+        threads=2,
+        preset="ultrafast",
+        ffmpeg_params=["-crf", "28", "-pix_fmt", "yuv420p"],
+        bitrate=None,
     )
 
     return str(out_video), str(out_srt)

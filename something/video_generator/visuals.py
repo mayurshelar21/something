@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import List, Tuple
 import random
+from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -24,7 +25,10 @@ def render_scenes_to_clips(
     cfg: Config,
     aspect: str = "9:16",
     lang: str = "en",
+    images_dir: str | None = None,
+    background_video: str | None = None,
 ):
+
     """Generate copyright-safe local visuals.
 
     This implementation avoids MoviePy TextClip entirely because it can crash on
@@ -51,12 +55,74 @@ def render_scenes_to_clips(
 
     lh = line_height(pil_font_body)
 
+    # Optional user images
+    image_paths: list[str] = []
+    if images_dir:
+        p = Path(images_dir)
+        if p.exists() and p.is_dir():
+            image_paths = sorted(
+                [
+                    str(x)
+                    for x in p.iterdir()
+                    if x.is_file() and x.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+                ]
+            )
+
+    # Optional background video
+    # NOTE: we composite it by taking frames (via MoviePy) and overlaying our UI/text.
+    bg_clip = None
+    if background_video:
+        try:
+            from moviepy import VideoFileClip
+            from moviepy.vfx import loop as vfx_loop
+
+            bg_raw = VideoFileClip(str(background_video))
+            bg_w, bg_h = bg_raw.size
+
+            # crop to 9:16 then resize
+            target_ratio = w / h
+            src_ratio = bg_w / bg_h
+            if src_ratio > target_ratio:
+                # too wide -> crop width
+                new_w = int(bg_h * target_ratio)
+                x1 = (bg_w - new_w) // 2
+                bg_raw = bg_raw.crop(x1=x1, y1=0, x2=x1 + new_w, y2=bg_h)
+            else:
+                # too tall -> crop height
+                new_h = int(bg_w / target_ratio)
+                y1 = (bg_h - new_h) // 2
+                bg_raw = bg_raw.crop(x1=0, y1=y1, x2=bg_w, y2=y1 + new_h)
+
+            bg_raw = bg_raw.resize((w, h))
+            bg_clip = bg_raw
+        except Exception:
+            bg_clip = None
+
+
+
     for scene in scenes:
         dur = max(0.5, scene.end - scene.start)
 
-        # Background (drawn with PIL for consistent text rendering)
-        img = Image.new("RGBA", (w, h), (18, 18, 18, 255))
+        # Background
+        if bg_clip is not None:
+            # Build a background frame for this scene window.
+            # We avoid heavy composition by sampling one frame per scene.
+            try:
+                frame = bg_clip.get_frame(scene.start)
+                img = Image.fromarray(frame).convert("RGBA")
+            except Exception:
+                img = Image.new("RGBA", (w, h), (18, 18, 18, 255))
+        elif image_paths:
+            chosen = image_paths[scene.index % len(image_paths)]
+            base_img = Image.open(chosen).convert("RGBA")
+            base_img = base_img.resize((w, h))
+            img = base_img
+        else:
+            img = Image.new("RGBA", (w, h), (18, 18, 18, 255))
+
         draw = ImageDraw.Draw(img)
+
+
 
         # UI card
         card_x = int(w * 0.04)

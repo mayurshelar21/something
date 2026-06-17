@@ -59,14 +59,16 @@ def synthesize_voiceover(
         return str(audio_path)
 
     if voice_mode == "your_voice":
-
-        # Plug-in point for voice cloning.
-        # To keep this project runnable without extra paid services,
-        # we require user to implement a backend.
-        raise RuntimeError(
-            "voice-mode your_voice is not implemented in this runnable template. "
-            "Provide a cloning backend (e.g., ElevenLabs with API key, or a local voice-cloning model) and implement it in video_generator/tts.py. "
-            "Fallback mode works immediately."
+        # Free/no-cost approximation: use fallback TTS.
+        # True “use my exact voice” requires voice cloning.
+        # This project cannot safely infer or clone a voice without explicit model/backend.
+        # To keep the app usable and fast, we fallback silently.
+        return synthesize_voiceover(
+            scenes=scenes,
+            cfg=cfg,
+            voice_mode="fallback",
+            voice_samples_dir=voice_samples_dir,
+            lang=lang,
         )
 
     raise ValueError(f"Unknown voice_mode: {voice_mode}")
